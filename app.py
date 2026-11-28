@@ -1751,14 +1751,24 @@ def process_message(shop_phone, text):
     add_shop_match = ADD_SHOP_RE.match(raw)
 
     # --- NEW: 0 and 1 menu ---
+        # --- NEW: 0 and 1 menu - CORRECT FLOW ---
     if key == "0":
         if shop:
             return MENU_TEXT
         return ASK_SHOP_NAME_TEXT
 
     if key == "1":
+        # If no shop, show greeting options? No - show full menu preview
+        # But if they have shop, show full menu
         return MENU_TEXT
 
+    # If user says Hi / Menu
+    if key in MENU_WORDS:
+        if shop:
+            return MENU_TEXT  # Already has shop -> Full menu, NO 0 again
+        return GREETING_TEXT  # No shop yet -> Greeting with 0 and 1
+
+    # If user has NO shop yet, treat typed name as shop name
     if not shop and not add_shop_match:
         if key not in MENU_WORDS and key not in REPORT_WORDS and key not in WEEKLY_WORDS and key not in OWING_WORDS and key not in STOCK_WORDS and key not in TRIAL_WORDS and key not in PAY_WORDS:
             if len(raw) >= 2 and not raw.isdigit():
