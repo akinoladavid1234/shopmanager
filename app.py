@@ -1502,54 +1502,71 @@ def build_stock_list(shop_phone):
 # ---------------------------------------------------------------------
 # TEXT MESSAGES
 # ---------------------------------------------------------------------
-MENU_TEXT = (
+# --- 1. FIRST MESSAGE - GREETING ---
+GREETING_TEXT = (
     "👋 *Welcome to ShopManager!*\n"
-    "Your smart shop assistant. Here is what I can do:\n"
     "\n"
-    "🏪 *1. SET UP YOUR SHOP*\n"
-    "• Add Shop NAME - Create your shop\n"
-    "  Example: *Add Shop Ada Store*\n"
+    "I am your smart shop assistant. I will help you track your sales, stock & debtors, so you never lose money again.\n"
     "\n"
-    "📦 *2. ADD STOCK*\n"
-    "• Add 20 Indomie buy 800 sell 1200\n"
-    "• Add stock\n"
+    "What would you like to do?\n"
     "\n"
-    "💰 *3. RECORD SALES*\n"
-    "• Sold 2 Indomie - Cash sale\n"
-    "• Sold 2 Indomie 2400 - Sale with amount\n"
+    "Press *0* to Create Your Shop\n"
+    "Press *1* to See More Options"
+)
+
+# For new users who have no shop yet
+WELCOME_NEW_TEXT = GREETING_TEXT
+
+# --- 2. ASK FOR SHOP NAME (After user presses 0) ---
+ASK_SHOP_NAME_TEXT = (
+    "🏪 *Let's create your shop!*\n"
     "\n"
-    "🧾 *4. CREDIT & DEBTORS*\n"
-    "• Ada bought 2 Rice on credit 13000\n"
-    "• Ada paid 5000 - Part payment\n"
-    "• Ada paid all - Clear debt\n"
+    "What is your shop name?\n"
+    "Example: *Ada Provision Store*\n"
     "\n"
-    "📊 *5. REPORTS*\n"
-    "• Report - Today's report\n"
-    "• Weekly - Last 7 days\n"
-    "• Owing - Who owes you\n"
-    "• Stock - See your products\n"
+    "Just type your shop name now."
+)
+
+# --- 3. AFTER SHOP IS CREATED - CONGRATS + FULL MENU ---
+SHOP_CREATED_TEXT = (
+    "🎉 *Congratulations {shop_name}!*\n"
+    "Your shop has been created successfully.\n"
     "\n"
-    "💳 *6. SUBSCRIPTION*\n"
-    "• Pay - Pay " + "₦" + str(SUBSCRIPTION_PRICE_NAIRA) + " monthly\n"
-    "• Trial - Check your days left\n"
+    "You are on *FREE 7 days trial*. Enjoy!\n"
+    "\n"
+    "Here is what you can do now:"
+)
+
+MENU_TEXT = (
+    "📋 *ShopManager Menu*\n"
+    "\n"
+    "Press *1* to Add Stock\n"
+    "Example: *20 Indomie pack buy 1000 sell 1500*\n"
+    "\n"
+    "Press *2* to Record Sale\n"
+    "Example: *Sold 2 Indomie pack 3000*\n"
+    "\n"
+    "Press *4* for Credit & Debtors\n"
+    "Example: *Mama Ada bought 2 pack of Indomie on credit 3000*\n"
+    "Example: *Mama Ada paid 2000*\n"
+    "Example: *Mama Ada paid all* - Means she has cleared all her debt\n"
+    "\n"
+    "Press *5* for Reports\n"
+    "• *Report* - Today's report\n"
+    "• *Weekly* - Last 7 days report\n"
+    "• *Owing* - Who owes you money\n"
+    "• *Stock* - See your products remaining, to know if to restock or not\n"
+    "\n"
+    "Press *6* for Subscription\n"
+    # "• Pay - Pay ₦1000 monthly\n"  # <-- REMOVED FOR NOW, commented out
+    "• *Trial* - Check your days left\n"
     "\n"
     "🎤 *Voice Note:* You can also send a voice note, just talk and I will understand.\n"
     "\n"
-    "👉 Just type what you want to do, e.g. *Sold 2 Indomie*"
+    "👉 Just type a number, e.g. *1* or type what you want to do, e.g. *Sold 2 Indomie*"
 )
 
-WELCOME_NEW_TEXT = (
-    "👋 *Welcome to ShopManager!*\n"
-    "\n"
-    "Your smart shop assistant for sales, stock & debtors.\n"
-    "\n"
-    "🎁 You have *FREE 7 days trial* to try everything.\n"
-    "\n"
-    "To start, type:\n"
-    "*Add Shop Tunde Provision Store*\n"
-    "\n"
-    "Then type *Menu* anytime to see all options.")
-
+# --- Keep these, DO NOT DELETE ---
 MENU_WORDS = {"menu", "help", "hi", "hello", "hey", "start", "commands", "options"}
 REPORT_WORDS = {"report", "today", "daily", "daily report", "today report", "report today"}
 WEEKLY_WORDS = {"weekly", "week", "weekly report", "week report"}
