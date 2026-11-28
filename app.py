@@ -1548,8 +1548,17 @@ WELCOME_NEW_TEXT = (
     "To start, type:\n"
     "*Add Shop Tunde Provision Store*\n"
     "\n"
-    "Then type *Menu* anytime to see all options."
-)
+    "Then type *Menu* anytime to see all options.")
+
+MENU_WORDS = {"menu", "help", "hi", "hello", "hey", "start", "commands", "options"}
+REPORT_WORDS = {"report", "today", "daily", "daily report", "today report", "report today"}
+WEEKLY_WORDS = {"weekly", "week", "weekly report", "week report"}
+OWING_WORDS = {"owing", "debtors", "debtor", "owing list", "who is owing"}
+STOCK_WORDS = {"stock", "stock list", "my stock", "inventory", "products"}
+PAY_WORDS = {"pay", "payment", "pay now", "subscribe", "renew"}
+TRIAL_WORDS = {"trial", "my trial", "status", "subscription"}
+
+ADD_SHOP_RE = re.compile(r"^\s*add\s+shop\b[\s:,\-]*(.*)$", re.IGNORECASE | re.DOTALL)
 
 
 def command_key(text):
