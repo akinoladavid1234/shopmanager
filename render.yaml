@@ -1,0 +1,97 @@
+# render.yaml - ShopManager Blueprint
+# Service 1: shopmanager (your Flask app)
+# Service 2: evolution-api (WhatsApp Web API, optional here)
+# Database : evolution-db (Postgres used only by Evolution API)
+
+services:
+  # -------------------------------------------------------------
+  # 1. SHOPMANAGER (Flask app)
+  # -------------------------------------------------------------
+  - type: web
+    name: shopmanager
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --workers 1 --threads 4 --timeout 120
+    healthCheckPath: /admin/ping
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: EVOLUTION_INSTANCE
+        value: shopmanager
+      - key: EVOLUTION_API_URL
+        sync: false
+      - key: EVOLUTION_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
+      - key: PAYSTACK_PUBLIC_KEY
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: APP_URL
+        sync: false
+
+  # -------------------------------------------------------------
+  # 2. EVOLUTION API (WhatsApp Web)
+  # Delete this whole block if you deploy Evolution somewhere else.
+  # -------------------------------------------------------------
+  - type: web
+    name: evolution-api
+    runtime: image
+    plan: free
+    region: frankfurt
+    image:
+      url: evoapicloud/evolution-api:latest
+    healthCheckPath: /
+    autoDeploy: false
+    envVars:
+      - key: PORT
+        value: 8080
+      - key: SERVER_PORT
+        value: 8080
+      - key: SERVER_URL
+        sync: false
+      - key: AUTHENTICATION_API_KEY
+        sync: false
+      - key: DATABASE_ENABLED
+        value: true
+      - key: DATABASE_PROVIDER
+        value: postgresql
+      - key: DATABASE_CONNECTION_URI
+        fromDatabase:
+          name: evolution-db
+          property: connectionString
+      - key: DATABASE_SAVE_DATA_INSTANCE
+        value: true
+      - key: DATABASE_SAVE_DATA_NEW_MESSAGE
+        value: false
+      - key: DATABASE_SAVE_MESSAGE_UPDATE
+        value: false
+      - key: DATABASE_SAVE_DATA_CONTACTS
+        value: false
+      - key: DATABASE_SAVE_DATA_CHATS
+        value: false
+      - key: CACHE_REDIS_ENABLED
+        value: false
+      - key: CACHE_LOCAL_ENABLED
+        value: true
+      - key: DEL_INSTANCE
+        value: false
+
+databases:
+  - name: evolution-db
+    plan: free
+    region: frankfurt
+    databaseName: evolution
+    user: evolution
