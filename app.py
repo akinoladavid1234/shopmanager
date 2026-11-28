@@ -2,7 +2,6 @@
 # ShopManager Stage 1 - app.py
 # PART A: imports, config, helpers, parsers, Paystack helpers
 # =====================================================================
-return SHOP_CREATED_TEXT.format(shop_name=shop_name) + "\n" + MENU_TEXT
 import os
 import re
 import io
@@ -1574,7 +1573,7 @@ SHOP_CREATED_TEXT = (
     "🎉 *Congratulations {shop_name}!*\n"
     "━━━━━━━━━━━━━━━━━━━━\n"
     "✅ Your shop has been created successfully.\n"
-    "🎁 You are on *FREE 7 days trial*. Enjoy!\n"
+    "🎁 You are on *FREE trial*. Enjoy!\n"
     "━━━━━━━━━━━━━━━━━━━━\n"
     "\n"
 )
