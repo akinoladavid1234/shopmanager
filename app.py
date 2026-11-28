@@ -1503,67 +1503,80 @@ def build_stock_list(shop_phone):
 # TEXT MESSAGES
 # ---------------------------------------------------------------------
 # --- 1. FIRST MESSAGE - GREETING ---
+# --- 1. FIRST MESSAGE - FOR NEW CUSTOMERS ONLY ---
 GREETING_TEXT = (
     "👋 *Welcome to ShopManager!*\n"
-    "\n"
-    "I am your smart shop assistant. I will help you track your sales, stock & debtors, so you never lose money again.\n"
+    "━━━━━━━━━━━━━━━━━━━━\n"
+    "Your smart shop assistant.\n"
+    "Track sales, stock & debtors — never lose money again.\n"
+    "━━━━━━━━━━━━━━━━━━━━\n"
     "\n"
     "What would you like to do?\n"
     "\n"
-    "Press *0* to Create Your Shop\n"
-    "Press *1* to See More Options"
+    "┌───────────────────┐\n"
+    "│  *0*  │  🏪 Create Your Shop  │\n"
+    "│  *1*  │  📋 See More Options  │\n"
+    "└───────────────────┘\n"
+    "\n"
+    "👉 Just reply *0* or *1*"
 )
 
-# For new users who have no shop yet
 WELCOME_NEW_TEXT = GREETING_TEXT
 
-# --- 2. ASK FOR SHOP NAME (After user presses 0) ---
+# --- 2. ASK FOR SHOP NAME ---
 ASK_SHOP_NAME_TEXT = (
-    "🏪 *Let's create your shop!*\n"
+    "🏪 *Let's Create Your Shop*\n"
+    "━━━━━━━━━━━━━━━━━━━━\n"
     "\n"
     "What is your shop name?\n"
+    "\n"
     "Example: *Ada Provision Store*\n"
     "\n"
-    "Just type your shop name now."
+    "👉 Just type your shop name now."
 )
 
-# --- 3. AFTER SHOP IS CREATED - CONGRATS + FULL MENU ---
-SHOP_CREATED_TEXT = (
-    "🎉 *Congratulations {shop_name}!*\n"
-    "Your shop has been created successfully.\n"
-    "\n"
-    "You are on *FREE 7 days trial*. Enjoy!\n"
-    "\n"
-    "Here is what you can do now:"
-)
-
+# --- 3. FULL MENU - AFTER SHOP IS CREATED (NO CREATE SHOP HERE) ---
 MENU_TEXT = (
     "📋 *ShopManager Menu*\n"
+    "━━━━━━━━━━━━━━━━━━━━\n"
     "\n"
-    "Press *1* to Add Stock\n"
-    "Example: *20 Indomie pack buy 1000 sell 1500*\n"
+    " *1* ┆ 📦 *ADD STOCK*\n"
+    "       Add products to your shop\n"
+    "       _Ex: 20 Indomie pack buy 1000 sell 1500_\n"
     "\n"
-    "Press *2* to Record Sale\n"
-    "Example: *Sold 2 Indomie pack 3000*\n"
+    " *2* ┆ 💰 *RECORD SALE*\n"
+    "       Record what you sold\n"
+    "       _Ex: Sold 2 Indomie pack 3000_\n"
     "\n"
-    "Press *4* for Credit & Debtors\n"
-    "Example: *Mama Ada bought 2 pack of Indomie on credit 3000*\n"
-    "Example: *Mama Ada paid 2000*\n"
-    "Example: *Mama Ada paid all* - Means she has cleared all her debt\n"
+    " *4* ┆ 🧾 *CREDIT & DEBTORS*\n"
+    "       Sell on credit & track who owes you\n"
+    "       _Ex: Mama Ada bought 2 Indomie on credit 3000_\n"
+    "       _Ex: Mama Ada paid 2000_\n"
+    "       _Ex: Mama Ada paid all_\n"
     "\n"
-    "Press *5* for Reports\n"
-    "• *Report* - Today's report\n"
-    "• *Weekly* - Last 7 days report\n"
-    "• *Owing* - Who owes you money\n"
-    "• *Stock* - See your products remaining, to know if to restock or not\n"
+    " *5* ┆ 📊 *REPORTS*\n"
+    "       • *Report* - Today's report\n"
+    "       • *Weekly* - Last 7 days\n"
+    "       • *Owing* - Who owes you money\n"
+    "       • *Stock* - What is remaining / restock\n"
     "\n"
-    "Press *6* for Subscription\n"
-    # "• Pay - Pay ₦1000 monthly\n"  # <-- REMOVED FOR NOW, commented out
-    "• *Trial* - Check your days left\n"
+    " *6* ┆ 💳 *SUBSCRIPTION*\n"
+    "       • *Trial* - Check your days left\n"
+    # "       • Pay - Pay ₦1000 monthly\n"  # COMMENTED OUT FOR NOW
     "\n"
-    "🎤 *Voice Note:* You can also send a voice note, just talk and I will understand.\n"
+    "━━━━━━━━━━━━━━━━━━━━\n"
+    "🎤 *Voice Note:* Just talk, I will understand.\n"
+    "👉 Reply *1, 2, 4, 5, 6* or type what you want to do."
+)
+
+# --- 4. CONGRATS + FULL MENU TOGETHER ---
+SHOP_CREATED_TEXT = (
+    "🎉 *Congratulations {shop_name}!*\n"
+    "━━━━━━━━━━━━━━━━━━━━\n"
+    "✅ Your shop has been created successfully.\n"
+    "🎁 You are on *FREE 7 days trial*. Enjoy!\n"
+    "━━━━━━━━━━━━━━━━━━━━\n"
     "\n"
-    "👉 Just type a number, e.g. *1* or type what you want to do, e.g. *Sold 2 Indomie*"
 )
 
 # --- Keep these, DO NOT DELETE ---
