@@ -1503,41 +1503,53 @@ def build_stock_list(shop_phone):
 # TEXT MESSAGES
 # ---------------------------------------------------------------------
 MENU_TEXT = (
-    "[Shop] SHOPMANAGER MENU\n"
+    "👋 *Welcome to ShopManager!*\n"
+    "Your smart shop assistant. Here is what I can do:\n"
     "\n"
-    "Add Shop NAME - start your shop\n"
-    "Add 20 Indomie buy 800 sell 1200 - add stock\n"
-    "Sold 2 Indomie - cash sale\n"
-    "Sold 2 Indomie 2400 - sale with amount\n"
-    "Ada bought 2 Rice on credit 13000 - credit sale\n"
-    "Ada paid 5000 - debtor payment\n"
-    "Ada paid all - debt cleared\n"
+    "🏪 *1. SET UP YOUR SHOP*\n"
+    "• Add Shop NAME - Create your shop\n"
+    "  Example: *Add Shop Ada Store*\n"
     "\n"
-    "Report - today's report\n"
-    "Weekly - last 7 days\n"
-    "Owing - who owes you\n"
-    "Stock - your products\n"
-    "Pay - pay " + "N" + str(SUBSCRIPTION_PRICE_NAIRA) + " monthly\n"
-    "Trial - check your days left\n"
+    "📦 *2. ADD STOCK*\n"
+    "• Add 20 Indomie buy 800 sell 1200\n"
+    "• Add stock\n"
     "\n"
-    "You can also send a voice note."
+    "💰 *3. RECORD SALES*\n"
+    "• Sold 2 Indomie - Cash sale\n"
+    "• Sold 2 Indomie 2400 - Sale with amount\n"
+    "\n"
+    "🧾 *4. CREDIT & DEBTORS*\n"
+    "• Ada bought 2 Rice on credit 13000\n"
+    "• Ada paid 5000 - Part payment\n"
+    "• Ada paid all - Clear debt\n"
+    "\n"
+    "📊 *5. REPORTS*\n"
+    "• Report - Today's report\n"
+    "• Weekly - Last 7 days\n"
+    "• Owing - Who owes you\n"
+    "• Stock - See your products\n"
+    "\n"
+    "💳 *6. SUBSCRIPTION*\n"
+    "• Pay - Pay " + "₦" + str(SUBSCRIPTION_PRICE_NAIRA) + " monthly\n"
+    "• Trial - Check your days left\n"
+    "\n"
+    "🎤 *Voice Note:* You can also send a voice note, just talk and I will understand.\n"
+    "\n"
+    "👉 Just type what you want to do, e.g. *Sold 2 Indomie*"
 )
 
 WELCOME_NEW_TEXT = (
-    "Welcome to ShopManager!\n"
-    "Type Add Shop to start your FREE 7 days trial.\n"
-    "Example: Add Shop Tunde Provision Store"
+    "👋 *Welcome to ShopManager!*\n"
+    "\n"
+    "Your smart shop assistant for sales, stock & debtors.\n"
+    "\n"
+    "🎁 You have *FREE 7 days trial* to try everything.\n"
+    "\n"
+    "To start, type:\n"
+    "*Add Shop Tunde Provision Store*\n"
+    "\n"
+    "Then type *Menu* anytime to see all options."
 )
-
-MENU_WORDS = {"menu", "help", "hi", "hello", "hey", "start", "commands", "options"}
-REPORT_WORDS = {"report", "today", "daily", "daily report", "today report", "report today"}
-WEEKLY_WORDS = {"weekly", "week", "weekly report", "week report"}
-OWING_WORDS = {"owing", "debtors", "debtor", "owing list", "who is owing"}
-STOCK_WORDS = {"stock", "stock list", "my stock", "inventory", "products"}
-PAY_WORDS = {"pay", "payment", "pay now", "subscribe", "renew"}
-TRIAL_WORDS = {"trial", "my trial", "status", "subscription"}
-
-ADD_SHOP_RE = re.compile(r"^\s*add\s+shop\b[\s:,\-]*(.*)$", re.IGNORECASE | re.DOTALL)
 
 
 def command_key(text):
