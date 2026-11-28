@@ -1613,7 +1613,7 @@ def start_shop(shop_phone, shop_name):
         if get_shop(shop_phone):
             return "Your shop is already set up. Type Menu to see what you can do."
         return "Sorry, I could not save your shop now. Please try again."
-return SHOP_CREATED_TEXT.format(shop_name=shop_name) + "\n" + MENU_TEXT
+        return SHOP_CREATED_TEXT.format(shop_name=shop_name) + "\n" + MENU_TEXT
 
 
 def handle_pay_command(shop_phone):
