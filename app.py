@@ -1737,6 +1737,21 @@ def process_message(shop_phone, text):
     shop = get_shop(shop_phone)
     add_shop_match = ADD_SHOP_RE.match(raw)
 
+    # --- NEW: 0 and 1 menu ---
+    if key == "0":
+        if shop:
+            return MENU_TEXT
+        return ASK_SHOP_NAME_TEXT
+
+    if key == "1":
+        return MENU_TEXT
+
+    if not shop and not add_shop_match:
+        if key not in MENU_WORDS and key not in REPORT_WORDS and key not in WEEKLY_WORDS and key not in OWING_WORDS and key not in STOCK_WORDS and key not in TRIAL_WORDS and key not in PAY_WORDS:
+            if len(raw) >= 2 and not raw.isdigit():
+                add_shop_match = ADD_SHOP_RE.match(f"Add Shop {raw}")
+    # --- END NEW ---
+
     # ---------- Phone has no shop yet ----------
     if shop is None:
         if add_shop_match:
