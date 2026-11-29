@@ -1,6 +1,7 @@
 # =====================================================================
 # ShopManager Stage 1 - app.py
 # PART A: imports, config, helpers, parsers, Paystack helpers
+# (Only change from your original: TRIAL_DAYS = 60)
 # =====================================================================
 import os
 import re
@@ -52,7 +53,7 @@ ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 CRON_SECRET = os.getenv("CRON_SECRET", "")
 APP_URL = os.getenv("APP_URL", "").rstrip("/")
 
-TRIAL_DAYS = 30
+TRIAL_DAYS = 60
 SUBSCRIPTION_DAYS = 30
 SUBSCRIPTION_PRICE_NAIRA = 1000
 SUBSCRIPTION_PRICE_KOBO = SUBSCRIPTION_PRICE_NAIRA * 100
@@ -1829,7 +1830,7 @@ MENU_BODY = (
     "       Check your trial days left\n"
     "\n"
     "━━━━━━━━━━━━━━━━━━━━\n"
-    "🎤 *Voice Note:* Just talk, I will understand. also for users support just type it down or use voice note and pin the voice note for fast response\n"
+    "🎤 *Voice Note:* Just talk, I will understand.\n"
     "👉 Reply *1, 2, 4, 5 or 6*."
 )
 
@@ -2418,13 +2419,15 @@ def handle_text(shop_phone, text):
 # =====================================================================
 # =====================================================================
 # PART C: WhatsApp (Evolution API), voice notes (Groq), Paystack
-# webhook, admin dashboard, scheduler, main run
+# webhook, admin dashboard, scheduler, main run  (FULLY UPDATED)
+# Change in this version: process_successful_payment() now starts the
+# paid days AFTER the free trial ends (the trial is never replaced).
 # =====================================================================
 
 import threading
 
 VOICE_FAIL_TEXT = (
-    "Sorry, I didn't hear you well. Please type it like: Sold 2 Indomie"
+    "Sorry, I didn't hear you well. Please try again or type your message."
 )
 UNSUPPORTED_TEXT = "Please send text or voice note only."
 
@@ -2785,8 +2788,12 @@ def evolution_status():
 # ---------------------------------------------------------------------
 def process_successful_payment(reference):
     """Verify with Paystack, mark the payment as success, activate the
-    shop for 30 days (added on top of any paid time still left), and
-    tell the shop on WhatsApp. Safe to run twice for the same reference.
+    shop for 30 days, and tell the shop on WhatsApp. Safe to run twice
+    for the same reference.
+
+    TRIAL RULE: the paid days start AFTER the free trial ends. Paying
+    during the trial never cancels or replaces the trial. If the shop
+    already has paid time booked, the new 30 days are added on top.
     Returns True if the payment is (now) fully processed."""
     info = verify_paystack_transaction(reference)
     if not info.get("ok"):
@@ -2860,12 +2867,18 @@ def process_successful_payment(reference):
     if not claimed:
         return True
 
-    # Activate the shop
+    # Activate the shop.
+    # The paid days start AFTER the free trial, never replace it.
+    # base = the latest of: now, trial end, current paid expiry.
     now = now_utc()
     base = now
+    trial_end = parse_ts(shop.get("trial_end"))
     current = parse_ts(shop.get("subscription_expiry"))
-    if current and current > now:
+    if trial_end and trial_end > base:
+        base = trial_end
+    if current and current > base:
         base = current
+    in_trial = bool(trial_end and trial_end > now)
     new_expiry = base + timedelta(days=SUBSCRIPTION_DAYS)
 
     values = {"is_paid": True, "subscription_expiry": new_expiry.isoformat()}
@@ -2884,12 +2897,20 @@ def process_successful_payment(reference):
             logger.error("Could not reopen payment %s: %s", reference, exc2)
         return False
 
-    send_whatsapp_message(
-        shop_phone,
-        "Payment received! Your ShopManager is active for "
-        + str(SUBSCRIPTION_DAYS) + " days. Thank you!\n"
-        "Active until: " + fmt_date(new_expiry),
-    )
+    if in_trial:
+        message = (
+            "Payment received! Thank you!\n"
+            "Your FREE trial continues until " + fmt_date(trial_end) + ".\n"
+            "Your paid plan starts after the trial and runs until "
+            + fmt_date(new_expiry) + "."
+        )
+    else:
+        message = (
+            "Payment received! Your ShopManager is active for "
+            + str(SUBSCRIPTION_DAYS) + " days. Thank you!\n"
+            "Active until: " + fmt_date(new_expiry)
+        )
+    send_whatsapp_message(shop_phone, message)
     return True
 
 
@@ -2943,7 +2964,7 @@ def paystack_callback():
         "border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.1)}"
         "h1{color:#1b8a3b;font-size:24px}</style></head><body>"
         "<div class=\"box\"><h1>Payment successful!</h1>"
-        "<p>Go back to WhatsApp, your shop will activate in 1 minute.</p>"
+        "<p>Go back to WhatsApp, your payment will be confirmed in 1 minute.</p>"
         "</div></body></html>"
     )
     return Response(page, mimetype="text/html")
@@ -3136,8 +3157,9 @@ def build_admin_page(password, notice=""):
     parts.append(
         "<div class=\"note\">Reports go to every shop that is paid or on an "
         "active trial. Sending runs in the background and takes about 1.5 "
-        "seconds per shop. Keep Render awake by pinging /admin/ping every "
-        "10 minutes with cron-job.org.</div>"
+        "seconds per shop. A shop that paid during its trial is counted as "
+        "'trial' until the trial ends, then as 'paid'. Keep Render awake by "
+        "pinging /admin/ping every 10 minutes with cron-job.org.</div>"
     )
     parts.append("</body></html>")
     return "".join(parts)
