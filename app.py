@@ -761,8 +761,14 @@ def verify_paystack_transaction(reference):
 # END OF PART A (continue with Part B directly below this line)
 # =====================================================================
 # =====================================================================
-# PART B: database actions, reports, and the handle_text() brain
+# PART B: database actions, reports, step-by-step flows, and the
+# process_message() brain  (FULLY UPDATED)
+# Paste this to REPLACE the whole old Part B (between Part A and Part C).
+# Run this SQL in Supabase FIRST:
+#   alter table products add column if not exists unit text not null default 'piece';
+#   alter table sales    add column if not exists unit text not null default 'piece';
 # =====================================================================
+import calendar
 
 # In-memory memory of shops that were asked "What is your shop name?"
 # (Render runs one worker, so this is safe. If the app restarts, the
@@ -819,7 +825,7 @@ def get_shop(shop_phone):
 
 
 def create_shop(shop_phone, shop_name):
-    """Create a new shop with a FREE 7 day trial."""
+    """Create a new shop with a FREE trial."""
     now = now_utc()
     row = {
         "shop_name": shop_name,
@@ -951,10 +957,9 @@ def restore_quantity(shop_phone, product_id, qty):
 
 
 def add_stock(shop_phone, product, qty, buy_price, sell_price):
-    """Add stock. If product exists add quantity and update prices
-    (when prices were given). Otherwise create a new product.
-    Returns {"ok", "product", "qty_added", "now_qty", "buy", "sell", "new"}
-    or {"ok": False, "error": text}."""
+    """OLD one-line add stock (kept as fallback). Add stock. If product
+    exists add quantity and update prices (when prices were given).
+    Otherwise create a new product (unit defaults to piece)."""
     qty = safe_int(qty)
     if qty <= 0:
         return {"ok": False, "error": "Quantity must be more than 0."}
@@ -986,9 +991,8 @@ def add_stock(shop_phone, product, qty, buy_price, sell_price):
             return {
                 "ok": False,
                 "error": (
-                    title_name(product) + " is new in your shop. Please add the "
-                    "prices like this:\nAdd " + str(qty) + " " + title_name(product)
-                    + " buy 800 sell 1200"
+                    title_name(product) + " is new in your shop. "
+                    "Type 1 to add it step by step."
                 ),
             }
         try:
@@ -1012,7 +1016,6 @@ def add_stock(shop_phone, product, qty, buy_price, sell_price):
                 "new": True,
             }
         except Exception as exc:
-            # Probably a duplicate created at the same moment: try again
             logger.warning("add_stock insert retry: %s", exc)
             continue
 
@@ -1020,13 +1023,12 @@ def add_stock(shop_phone, product, qty, buy_price, sell_price):
 
 
 # ---------------------------------------------------------------------
-# SALES
+# SALES (OLD one-line version, kept as fallback)
 # ---------------------------------------------------------------------
 def do_sale(shop_phone, product_text, qty, amount, per_unit, sale_type, customer):
     """Reduce stock and record the sale.
     total = amount (or amount * qty when 'each') if given,
-    else qty * sell_price. profit = total - qty * buy_price.
-    Returns {"ok": True, ...} or {"ok": False, "error": text}."""
+    else qty * sell_price. profit = total - qty * buy_price."""
     qty = safe_int(qty)
     if qty <= 0:
         return {"ok": False, "error": "Quantity must be more than 0."}
@@ -1036,8 +1038,8 @@ def do_sale(shop_phone, product_text, qty, amount, per_unit, sale_type, customer
         return {
             "ok": False,
             "error": (
-                title_name(product_text) + " is not in your stock. Add it first:\n"
-                "Add 20 " + title_name(product_text) + " buy 800 sell 1200"
+                title_name(product_text) + " is not in your stock. "
+                "Type 1 to add it first."
             ),
         }
 
@@ -1054,8 +1056,7 @@ def do_sale(shop_phone, product_text, qty, amount, per_unit, sale_type, customer
             "ok": False,
             "error": (
                 "No selling price saved for " + title_name(product.get("product_name"))
-                + ". Type the amount like: Sold " + str(qty) + " "
-                + title_name(product.get("product_name")) + " 2400"
+                + ". Type 2 to record the sale step by step."
             ),
         }
 
@@ -1202,8 +1203,7 @@ def add_debt(shop_phone, customer, amount):
 
 
 def find_debtor(shop_phone, name):
-    """Find who is OWING in THIS shop. Case-insensitive, partial allowed
-    ('ada' finds 'Adaeze'). Only debtors with a balance above 0 count.
+    """Find who is OWING in THIS shop. Case-insensitive, partial allowed.
     Returns ("ok", row) or ("ambiguous", [rows]) or ("none", None)."""
     target = _norm_name(name)
     if not target:
@@ -1235,10 +1235,7 @@ def find_debtor(shop_phone, name):
 
 
 def record_debtor_payment(shop_phone, name, amount, paid_all):
-    """Handle: Ada paid 5000 / Ada paid all / Ada don pay finish.
-    Returns a dict with status:
-      "not_found", "ambiguous", "error", or "ok" with
-      customer, paid, balance, overpayment, cleared, owed_before."""
+    """Handle: Ada paid 5000 / Ada paid all / Ada don pay finish."""
     status, found = find_debtor(shop_phone, name)
     if status == "none":
         return {"status": "not_found"}
@@ -1299,7 +1296,6 @@ def record_debtor_payment(shop_phone, name, amount, paid_all):
             ).execute()
         except Exception as exc:
             logger.error("debtor_payments insert failed: %s", exc)
-            # Put the old balance back so books stay correct
             try:
                 q_update(
                     "debtors",
@@ -1327,6 +1323,221 @@ def record_debtor_payment(shop_phone, name, amount, paid_all):
     return {"status": "error", "error": "Shop is busy. Please send it again."}
 
 
+# =====================================================================
+# PACK / PIECE SUPPORT
+# =====================================================================
+FLOW_TTL_SECONDS = 30 * 60
+USER_FLOWS = {}   # shop_phone -> {"flow", "step", "data", "ts"}
+CANCEL_WORDS = {"cancel", "stop", "exit", "quit"}
+PACK_WORDS = {"pack", "packs", "carton", "cartons", "box", "boxes", "bag", "bags", "bulk"}
+PIECE_WORDS = {"piece", "pieces", "pc", "pcs", "single", "singles"}
+
+UNIT_PROMPT = (
+    "Is this Pack or Piece?\n"
+    "Type: *Pack* or *Piece*\n"
+    "\n"
+    "• Pack = carton, box, bag or bulk. Example: Carton of Indomie\n"
+    "• Piece = single item. Example: One Indomie"
+)
+
+REPORT_CHOOSE_TEXT = (
+    "Which report do you want?\n"
+    "Type:\n"
+    "1 - Today Report\n"
+    "2 - Weekly Report (Last 7 days)\n"
+    "3 - Monthly Report\n"
+    "4 - Custom Date Range"
+)
+
+
+def money(amount):
+    return "₦" + str(safe_int(amount))
+
+
+def unit_label(unit):
+    return "Pack" if unit == "pack" else "Piece"
+
+
+def row_unit(row):
+    u = str(row.get("unit") or "piece").lower()
+    return "pack" if u == "pack" else "piece"
+
+
+def parse_number(raw):
+    """First whole number in the text (accepts 'twenty', '5k', '1,000')."""
+    m = re.search(r"\d+", words_to_digits(raw))
+    return safe_int(m.group(0)) if m else None
+
+
+def parse_unit(raw):
+    words = set(re.findall(r"[a-z]+", str(raw or "").lower()))
+    is_pack = bool(words & PACK_WORDS)
+    is_piece = bool(words & PIECE_WORDS)
+    if is_pack and not is_piece:
+        return "pack"
+    if is_piece and not is_pack:
+        return "piece"
+    return None
+
+
+# ---------------- flow memory ----------------
+def start_flow(shop_phone, name):
+    USER_FLOWS[shop_phone] = {"flow": name, "step": 1, "data": {}, "ts": time.time()}
+
+
+def clear_flow(shop_phone):
+    USER_FLOWS.pop(shop_phone, None)
+
+
+def get_flow(shop_phone):
+    flow = USER_FLOWS.get(shop_phone)
+    if not flow:
+        return None
+    if time.time() - flow["ts"] > FLOW_TTL_SECONDS:
+        USER_FLOWS.pop(shop_phone, None)
+        return None
+    return flow
+
+
+# ---------------- unit-aware database functions ----------------
+def find_product_unit(shop_phone, name, unit, exact_only=False):
+    """Find the product row of THIS shop for ONE unit (pack or piece)."""
+    target = _singular(name)
+    if not target:
+        return None
+    rows = [p for p in list_products(shop_phone) if row_unit(p) == unit]
+    for p in rows:
+        if _singular(p.get("product_name")) == target:
+            return p
+    if exact_only:
+        return None
+    candidates = []
+    for p in rows:
+        pn = _singular(p.get("product_name"))
+        if len(pn) >= 3 and (target in pn or pn in target):
+            candidates.append((len(pn), p))
+    if candidates:
+        candidates.sort(key=lambda item: item[0])
+        return candidates[0][1]
+    return None
+
+
+def add_stock_unit(shop_phone, product, qty, unit, buy_price, sell_price):
+    """Add stock for one unit. Pack and Piece are separate rows."""
+    qty = safe_int(qty)
+    if qty <= 0:
+        return {"ok": False, "error": "Quantity must be more than 0."}
+    for _ in range(4):
+        existing = find_product_unit(shop_phone, product, unit, exact_only=True)
+        if existing:
+            have = safe_int(existing.get("quantity"))
+            extra = {"buy_price": safe_int(buy_price), "sell_price": safe_int(sell_price)}
+            if change_quantity(shop_phone, existing["id"], have, have + qty, extra):
+                return {"ok": True, "product": existing.get("product_name"),
+                        "now_qty": have + qty}
+            continue
+        try:
+            q_insert("products", shop_phone, {
+                "product_name": product,
+                "quantity": qty,
+                "unit": unit,
+                "buy_price": safe_int(buy_price),
+                "sell_price": safe_int(sell_price),
+            }).execute()
+            return {"ok": True, "product": product, "now_qty": qty}
+        except Exception as exc:
+            logger.warning("add_stock_unit insert retry: %s", exc)
+            continue
+    return {"ok": False, "error": "Shop is busy. Please try again."}
+
+
+def do_sale_unit(shop_phone, product_text, qty, unit, total, sale_type, customer):
+    """Reduce stock of that unit only and record the sale with its unit."""
+    qty = safe_int(qty)
+    total = safe_int(total)
+    label = unit_label(unit)
+    if qty <= 0 or total <= 0:
+        return {"ok": False, "error": "Quantity and amount must be more than 0."}
+
+    product = find_product_unit(shop_phone, product_text, unit)
+    if not product:
+        if find_product(shop_phone, product_text):   # exists, but in the other unit
+            return {"ok": False, "error": "You do not have enough " + label + " in stock."}
+        return {"ok": False, "error": (
+            title_name(product_text) + " is not in your stock. "
+            "Type 1 to add it first.")}
+
+    buy_price = safe_int(product.get("buy_price"))
+    display_name = product.get("product_name")
+
+    new_qty = None
+    for _ in range(4):
+        fresh = get_product_by_id(shop_phone, product["id"])
+        if not fresh:
+            return {"ok": False, "error": "That product was removed. Try again."}
+        have = safe_int(fresh.get("quantity"))
+        if qty > have:
+            return {"ok": False, "error": (
+                "You do not have enough " + label + " in stock.\n"
+                "You only have " + str(have) + " " + label + " of "
+                + title_name(display_name) + ".")}
+        if change_quantity(shop_phone, product["id"], have, have - qty):
+            new_qty = have - qty
+            break
+    if new_qty is None:
+        return {"ok": False, "error": "Shop is busy. Please try again."}
+
+    profit = total - qty * buy_price
+    try:
+        res = q_insert("sales", shop_phone, {
+            "product_name": display_name,
+            "quantity": qty,
+            "unit": unit,
+            "total_amount": total,
+            "profit": profit,
+            "sale_type": sale_type,
+            "customer_name": customer,
+            "sale_date": today_lagos_str(),
+        }).execute()
+        rows = res.data or []
+        sale_id = rows[0].get("id") if rows else None
+    except Exception as exc:
+        logger.error("do_sale_unit insert failed: %s", exc)
+        restore_quantity(shop_phone, product["id"], qty)
+        return {"ok": False, "error": "Could not save the sale. Please try again."}
+
+    return {"ok": True, "sale_id": sale_id, "product_id": product["id"],
+            "product": display_name, "qty": qty, "total": total,
+            "profit": profit, "left": new_qty}
+
+
+# ---------------- stock display (Pack and Piece separate) ----------------
+def stock_groups(shop_phone):
+    groups = {}
+    for p in list_products(shop_phone):
+        key = _norm_name(p.get("product_name"))
+        g = groups.setdefault(key, {"name": p.get("product_name"), "pack": None, "piece": None})
+        u = row_unit(p)
+        g[u] = (g[u] or 0) + safe_int(p.get("quantity"))
+    return list(groups.values())
+
+
+def stock_line(g):
+    parts = []
+    if g["pack"] is not None:
+        parts.append(str(g["pack"]) + " Pack")
+    if g["piece"] is not None:
+        parts.append(str(g["piece"]) + " Piece")
+    return title_name(g["name"]) + " - " + ", ".join(parts)
+
+
+def stock_report_lines(shop_phone):
+    groups = stock_groups(shop_phone)
+    if not groups:
+        return ["None yet"]
+    return [stock_line(g) for g in groups]
+
+
 # ---------------------------------------------------------------------
 # REPORTS
 # ---------------------------------------------------------------------
@@ -1341,12 +1552,11 @@ def low_stock_text(shop_phone):
     low = [p for p in products if safe_int(p.get("quantity")) <= LOW_STOCK_LEVEL]
     if not low:
         return "None"
-    parts = []
-    for p in low:
-        parts.append(
-            title_name(p.get("product_name")) + " (" + str(safe_int(p.get("quantity"))) + ")"
-        )
-    return ", ".join(parts)
+    return ", ".join(
+        title_name(p.get("product_name")) + " (" + str(safe_int(p.get("quantity")))
+        + " " + unit_label(row_unit(p)) + ")"
+        for p in low
+    )
 
 
 def build_daily_report(shop_phone):
@@ -1373,7 +1583,7 @@ def build_daily_report(shop_phone):
             credit_total += amount
         else:
             cash_total += amount
-        key = _norm_name(s.get("product_name"))
+        key = (_norm_name(s.get("product_name")), row_unit(s))
         by_product[key] = by_product.get(key, 0) + safe_int(s.get("quantity"))
 
     collected = 0
@@ -1393,18 +1603,22 @@ def build_daily_report(shop_phone):
     if not sales:
         lines.append("No sales recorded today yet.")
     else:
-        lines.append("[Money] Total Sales: " + naira(total_sales))
-        lines.append("[Money] Total Profit: " + naira(total_profit))
-        lines.append("Cash: " + naira(cash_total))
-        lines.append("Credit: " + naira(credit_total))
+        lines.append("[Money] Total Sales: " + money(total_sales))
+        lines.append("[Money] Total Profit: " + money(total_profit))
+        lines.append("Cash: " + money(cash_total))
+        lines.append("Credit: " + money(credit_total))
         top_key = max(by_product, key=lambda k: by_product[k])
         lines.append(
-            "Top Seller: " + title_name(top_key) + " (" + str(by_product[top_key]) + " sold)"
+            "Top Seller: " + title_name(top_key[0]) + " ("
+            + str(by_product[top_key]) + " " + unit_label(top_key[1]) + " sold)"
         )
     if collected > 0:
-        lines.append("Debt paid back today: " + naira(collected))
+        lines.append("Debt paid back today: " + money(collected))
+    lines.append("")
+    lines.append("Stock:")
+    lines.extend(stock_report_lines(shop_phone))
     lines.append("Low Stock: " + low_stock_text(shop_phone))
-    lines.append("Total Owing: " + naira(total_owing(shop_phone)))
+    lines.append("Total Owing: " + money(total_owing(shop_phone)))
     return "\n".join(lines)
 
 
@@ -1449,18 +1663,82 @@ def build_weekly_report(shop_phone):
     if not sales:
         lines.append("No sales recorded in the last 7 days.")
     else:
-        lines.append("[Money] Total Sales: " + naira(total_sales))
-        lines.append("[Money] Total Profit: " + naira(total_profit))
-        lines.append("Cash: " + naira(cash_total))
-        lines.append("Credit: " + naira(credit_total))
+        lines.append("[Money] Total Sales: " + money(total_sales))
+        lines.append("[Money] Total Profit: " + money(total_profit))
+        lines.append("Cash: " + money(cash_total))
+        lines.append("Credit: " + money(credit_total))
         best_day = max(by_day, key=lambda d: by_day[d])
         try:
             best_label = datetime.strptime(best_day, "%Y-%m-%d").strftime("%a %d %b")
         except ValueError:
             best_label = best_day
-        lines.append("Best Day: " + best_label + " (" + naira(by_day[best_day]) + ")")
-    lines.append("Total Owing: " + naira(total_owing(shop_phone)))
+        lines.append("Best Day: " + best_label + " (" + money(by_day[best_day]) + ")")
+    lines.append("")
+    lines.append("Stock:")
+    lines.extend(stock_report_lines(shop_phone))
+    lines.append("Total Owing: " + money(total_owing(shop_phone)))
     return "\n".join(lines)
+
+
+def build_range_report(shop_phone, start, end, title):
+    """Report for any date range (used by Monthly and Custom reports)."""
+    shop = get_shop(shop_phone) or {}
+    shop_name = shop.get("shop_name") or "Your Shop"
+    s_str, e_str = start.isoformat(), end.isoformat()
+
+    sales = fetch_rows(lambda: q("sales", shop_phone)
+                       .gte("sale_date", s_str).lte("sale_date", e_str).order("id"))
+    total_sales = total_profit = cash_total = credit_total = 0
+    by_product = {}
+    for s in sales:
+        amount = safe_int(s.get("total_amount"))
+        total_sales += amount
+        total_profit += safe_int(s.get("profit"))
+        if s.get("sale_type") == "credit":
+            credit_total += amount
+        else:
+            cash_total += amount
+        k = (_norm_name(s.get("product_name")), row_unit(s))
+        by_product[k] = by_product.get(k, 0) + safe_int(s.get("quantity"))
+
+    collected = 0
+    try:
+        a = lagos_day_start_utc_iso(start)
+        b = lagos_day_start_utc_iso(end + timedelta(days=1))
+        pays = fetch_rows(lambda: q("debtor_payments", shop_phone)
+                          .gte("created_at", a).lt("created_at", b).order("id"))
+        collected = sum(safe_int(p.get("amount_paid")) for p in pays)
+    except Exception as exc:
+        logger.error("range report debt payments failed: %s", exc)
+
+    lines = ["[Shop] " + shop_name,
+             title + " - " + start.strftime("%d %b %Y") + " to " + end.strftime("%d %b %Y"),
+             ""]
+    if not sales:
+        lines.append("No sales recorded in this period.")
+    else:
+        lines.append("[Money] Total Sales: " + money(total_sales))
+        lines.append("[Money] Total Profit: " + money(total_profit))
+        lines.append("Cash: " + money(cash_total))
+        lines.append("Credit: " + money(credit_total))
+        top = max(by_product, key=lambda k: by_product[k])
+        lines.append("Top Seller: " + title_name(top[0]) + " (" + str(by_product[top])
+                     + " " + unit_label(top[1]) + " sold)")
+    if collected > 0:
+        lines.append("Debt paid back: " + money(collected))
+    lines.append("")
+    lines.append("Stock:")
+    lines.extend(stock_report_lines(shop_phone))
+    lines.append("")
+    lines.append("Total Owing: " + money(total_owing(shop_phone)))
+    return "\n".join(lines)
+
+
+def parse_dmy(d, m, y):
+    try:
+        return datetime(int(y), int(m), int(d)).date()
+    except ValueError:
+        return None
 
 
 def build_owing_list(shop_phone):
@@ -1474,37 +1752,29 @@ def build_owing_list(shop_phone):
     for r in rows:
         amount = safe_int(r.get("amount_owing"))
         total += amount
-        lines.append(str(number) + ". " + str(r.get("customer_name")) + " - " + naira(amount))
+        lines.append(str(number) + ". " + str(r.get("customer_name")) + " - " + money(amount))
         number += 1
     lines.append("")
-    lines.append("TOTAL OWING: " + naira(total))
+    lines.append("TOTAL OWING: " + money(total))
     return "\n".join(lines)
 
 
 def build_stock_list(shop_phone):
-    products = list_products(shop_phone)
-    if not products:
-        return (
-            "[Shop] You have no stock yet.\n"
-            "Add some like this: Add 20 Indomie buy 800 sell 1200"
-        )
+    groups = stock_groups(shop_phone)
+    if not groups:
+        return "[Shop] You have no stock yet.\nType 1 to add your first product."
     lines = ["[Shop] YOUR STOCK", ""]
-    for p in products:
-        qty = safe_int(p.get("quantity"))
-        mark = "  (LOW)" if qty <= LOW_STOCK_LEVEL else ""
-        lines.append(
-            title_name(p.get("product_name")) + ": " + str(qty)
-            + " | sell " + naira(p.get("sell_price")) + mark
-        )
+    for g in groups:
+        low = any(v is not None and v <= LOW_STOCK_LEVEL for v in (g["pack"], g["piece"]))
+        lines.append(stock_line(g) + ("  (LOW)" if low else ""))
     lines.append("")
-    lines.append("Total products: " + str(len(products)))
+    lines.append("Total products: " + str(len(groups)))
     return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------
 # TEXT MESSAGES
 # ---------------------------------------------------------------------
-# --- 1. FIRST MESSAGE - GREETING ---
 # --- 1. FIRST MESSAGE - FOR NEW CUSTOMERS ONLY ---
 GREETING_TEXT = (
     "👋 *Welcome to ShopManager!*\n"
@@ -1537,51 +1807,37 @@ ASK_SHOP_NAME_TEXT = (
     "👉 Just type your shop name now."
 )
 
-# --- 3. FULL MENU - AFTER SHOP IS CREATED (NO CREATE SHOP HERE) ---
-MENU_TEXT = (
-    "📋 *ShopManager Menu*\n"
+# --- 3. FULL MENU BODY (header is added by build_menu_text) ---
+MENU_BODY = (
     "━━━━━━━━━━━━━━━━━━━━\n"
     "\n"
     " *1* ┆ 📦 *ADD STOCK*\n"
-    "       Add products to your shop\n"
-    "       _Ex: 20 Indomie pack buy 1000 sell 1500_\n"
+    "       Add products step by step\n"
     "\n"
     " *2* ┆ 💰 *RECORD SALE*\n"
     "       Record what you sold\n"
-    "       _Ex: Sold 2 Indomie pack 3000_\n"
     "\n"
     " *4* ┆ 🧾 *CREDIT & DEBTORS*\n"
     "       Sell on credit & track who owes you\n"
-    "       _Ex: Mama Ada bought 2 Indomie on credit 3000_\n"
-    "       _Ex: Mama Ada paid 2000_\n"
-    "       _Ex: Mama Ada paid all_\n"
+    "       _To record a payment: Mama Ada paid 2000_\n"
+    "       _To see the list: type Owing_\n"
     "\n"
     " *5* ┆ 📊 *REPORTS*\n"
-    "       • *Report* - Today's report\n"
-    "       • *Weekly* - Last 7 days\n"
-    "       • *Owing* - Who owes you money\n"
-    "       • *Stock* - What is remaining / restock\n"
+    "       Today, Weekly, Monthly or Custom dates\n"
     "\n"
     " *6* ┆ 💳 *SUBSCRIPTION*\n"
-    "       • *Trial* - Check your days left\n"
-    # "       • Pay - Pay ₦1000 monthly\n"  # COMMENTED OUT FOR NOW
+    "       Check your trial days left\n"
     "\n"
     "━━━━━━━━━━━━━━━━━━━━\n"
     "🎤 *Voice Note:* Just talk, I will understand.\n"
-    "👉 Reply *1, 2, 4, 5, 6* or type what you want to do."
+    "👉 Reply *1, 2, 4, 5 or 6*."
 )
 
-# --- 4. CONGRATS + FULL MENU TOGETHER ---
+# --- 4. SHOP CREATED MESSAGE (menu is sent right after it) ---
 SHOP_CREATED_TEXT = (
-    "🎉 *Congratulations {shop_name}!*\n"
-    "━━━━━━━━━━━━━━━━━━━━\n"
-    "✅ Your shop has been created successfully.\n"
-    "🎁 You are on *FREE trial*. Enjoy!\n"
-    "━━━━━━━━━━━━━━━━━━━━\n"
-    "\n"
+    "Your shop {shop_name} has been created successfully! Welcome to ShopManager."
 )
 
-# --- Keep these, DO NOT DELETE ---
 MENU_WORDS = {"menu", "help", "hi", "hello", "hey", "start", "commands", "options"}
 REPORT_WORDS = {"report", "today", "daily", "daily report", "today report", "report today"}
 WEEKLY_WORDS = {"weekly", "week", "weekly report", "week report"}
@@ -1606,8 +1862,23 @@ def clean_shop_name(name):
     return n[:60]
 
 
+def build_menu_text(shop_phone, shop=None):
+    """Menu with the shop name from Supabase in the header.
+    Falls back to 'ShopManager Menu' if no shop name is found."""
+    name = ""
+    try:
+        if shop is None:
+            shop = get_shop(shop_phone)
+        if shop:
+            name = clean_shop_name(shop.get("shop_name"))
+    except Exception as exc:
+        logger.error("build_menu_text failed: %s", exc)
+    title = (name + " Shop Manager Menu") if name else "ShopManager Menu"
+    return "📋 *" + title + "*\n" + MENU_BODY
+
+
 def start_shop(shop_phone, shop_name):
-    """Create the shop and return the welcome reply."""
+    """Create the shop, send the success message, then return the menu."""
     PENDING_SHOP_NAME.pop(shop_phone, None)
     try:
         create_shop(shop_phone, shop_name)
@@ -1616,7 +1887,11 @@ def start_shop(shop_phone, shop_name):
         if get_shop(shop_phone):
             return "Your shop is already set up. Type Menu to see what you can do."
         return "Sorry, I could not save your shop now. Please try again."
-        return SHOP_CREATED_TEXT.format(shop_name=shop_name) + "\n" + MENU_TEXT
+
+    # 1st message: success
+    send_whatsapp_message(shop_phone, SHOP_CREATED_TEXT.format(shop_name=shop_name))
+    # 2nd message (returned, handle_text sends it): full menu with shop name
+    return build_menu_text(shop_phone)
 
 
 def handle_pay_command(shop_phone):
@@ -1631,6 +1906,9 @@ def handle_pay_command(shop_phone):
     )
 
 
+# ---------------------------------------------------------------------
+# OLD one-line replies (kept as fallback, they run LAST)
+# ---------------------------------------------------------------------
 def reply_add_stock(data):
     res = add_stock(
         data["shop_phone"], data["product"], data["qty"],
@@ -1643,7 +1921,7 @@ def reply_add_stock(data):
         "[OK] " + word + ": " + title_name(res["product"]) + "\n"
         "Added: " + str(res["qty_added"]) + "\n"
         "Now in stock: " + str(res["now_qty"]) + "\n"
-        "Buy " + naira(res["buy"]) + " | Sell " + naira(res["sell"])
+        "Buy " + money(res["buy"]) + " | Sell " + money(res["sell"])
     )
 
 
@@ -1662,8 +1940,8 @@ def reply_cash_sale(shop_phone, data):
         return sale.get("error") or "Could not record the sale."
     return (
         "[OK] Sold " + str(sale["qty"]) + " " + title_name(sale["product"])
-        + " for " + naira(sale["total"]) + "\n"
-        "Profit: " + naira(sale["profit"]) + "\n"
+        + " for " + money(sale["total"]) + "\n"
+        "Profit: " + money(sale["profit"]) + "\n"
         "Left in stock: " + str(sale["left"]) + low_stock_warning(sale["left"])
     )
 
@@ -1684,8 +1962,8 @@ def reply_credit_sale(shop_phone, data):
     return (
         "[OK] Credit sale saved\n"
         + debt["customer"] + " took " + str(sale["qty"]) + " "
-        + title_name(sale["product"]) + " = " + naira(sale["total"]) + "\n"
-        + debt["customer"] + " now owes you " + naira(debt["total_owing"]) + "\n"
+        + title_name(sale["product"]) + " = " + money(sale["total"]) + "\n"
+        + debt["customer"] + " now owes you " + money(debt["total_owing"]) + "\n"
         "Left in stock: " + str(sale["left"]) + low_stock_warning(sale["left"])
     )
 
@@ -1704,7 +1982,7 @@ def reply_debtor_payment(shop_phone, data):
         names = []
         for row in res.get("matches", [])[:6]:
             names.append(
-                str(row.get("customer_name")) + " (" + naira(row.get("amount_owing")) + ")"
+                str(row.get("customer_name")) + " (" + money(row.get("amount_owing")) + ")"
             )
         return (
             "I found more than one debtor like " + typed + ": "
@@ -1721,25 +1999,277 @@ def reply_debtor_payment(shop_phone, data):
 
     if res["cleared"]:
         text = (
-            "Received! " + who + " paid " + naira(paid) + " in full. "
-            "Her debt is now fully cleared. Balance N0. Well done!"
+            "Received! " + who + " paid " + money(paid) + " in full. "
+            "The debt is now fully cleared. Balance ₦0. Well done!"
         )
         if res["overpayment"] > 0:
             text += (
-                "\n" + "She was owing only " + naira(res["owed_before"])
-                + ", so balance is now N0. Overpayment " + naira(res["overpayment"]) + "."
+                "\n" + who + " was owing only " + money(res["owed_before"])
+                + ", so balance is now ₦0. Overpayment " + money(res["overpayment"]) + "."
             )
         return text
 
     return (
-        "Received! " + who + " paid " + naira(paid) + ". "
-        "Her remaining debt is " + naira(res["balance"]) + ". Thank you."
+        "Received! " + who + " paid " + money(paid) + ". "
+        "The remaining debt is " + money(res["balance"]) + ". Thank you."
     )
 
 
+# =====================================================================
+# THE STEP-BY-STEP FLOWS
+# =====================================================================
+def flow_add_stock(shop_phone, flow, raw):
+    step, d = flow["step"], flow["data"]
+
+    if step == 1:
+        name = clean_product(raw)
+        if not name or name.isdigit():
+            return "Please type the product name.\nExample: Spaghetti"
+        d["product"] = name
+        flow["step"] = 2
+        return "How many do you want to add?\nExample: 20"
+
+    if step == 2:
+        qty = parse_number(raw)
+        if qty is None or qty <= 0:
+            return "Please type a number more than 0.\nExample: 20"
+        d["qty"] = qty
+        flow["step"] = 3
+        return UNIT_PROMPT
+
+    if step == 3:
+        unit = parse_unit(raw)
+        if not unit:
+            return "Please type *Pack* or *Piece*."
+        d["unit"] = unit
+        flow["step"] = 4
+        return "How much did you buy 1 " + unit_label(unit) + " for?\nExample: 1000"
+
+    if step == 4:
+        buy = parse_number(raw)
+        if buy is None or buy <= 0:
+            return "Please type the buying price as a number.\nExample: 1000"
+        d["buy"] = buy
+        flow["step"] = 5
+        return "How much will you sell 1 " + unit_label(d["unit"]) + " for?\nExample: 1500"
+
+    if step == 5:
+        sell = parse_number(raw)
+        if sell is None or sell <= 0:
+            return "Please type the selling price as a number.\nExample: 1500"
+        clear_flow(shop_phone)
+        res = add_stock_unit(shop_phone, d["product"], d["qty"], d["unit"], d["buy"], sell)
+        if not res.get("ok"):
+            return res.get("error") or "Could not add stock. Type 1 to try again."
+        label = unit_label(d["unit"])
+        return ("Added! " + str(d["qty"]) + " " + label + " of " + title_name(res["product"])
+                + "\nNow in stock: " + str(res["now_qty"]) + " " + label
+                + "\n\nType Menu to go back.")
+
+
+def flow_record_sale(shop_phone, flow, raw):
+    step, d = flow["step"], flow["data"]
+
+    if step == 1:
+        name = clean_product(raw)
+        if not name or name.isdigit():
+            return "Please type the product name.\nExample: Indomie"
+        d["product"] = name
+        flow["step"] = 2
+        return "How many did you sell?\nExample: 2"
+
+    if step == 2:
+        qty = parse_number(raw)
+        if qty is None or qty <= 0:
+            return "Please type a number more than 0.\nExample: 2"
+        d["qty"] = qty
+        flow["step"] = 3
+        return UNIT_PROMPT
+
+    if step == 3:
+        unit = parse_unit(raw)
+        if not unit:
+            return "Please type *Pack* or *Piece*."
+        d["unit"] = unit
+        flow["step"] = 4
+        return "How much did the customer pay in total?\nExample: 3000"
+
+    if step == 4:
+        total = parse_number(raw)
+        if total is None or total <= 0:
+            return "Please type the amount as a number.\nExample: 3000"
+        clear_flow(shop_phone)
+        sale = do_sale_unit(shop_phone, d["product"], d["qty"], d["unit"], total, "cash", None)
+        if not sale.get("ok"):
+            return (sale.get("error") or "Could not record the sale.") + "\n\nType 2 to try again."
+        label = unit_label(d["unit"])
+        text = ("Sale Recorded! " + str(sale["qty"]) + " " + label + " of "
+                + title_name(sale["product"]) + " = " + money(sale["total"])
+                + "\nProfit: " + money(sale["profit"])
+                + "\nLeft in stock: " + str(sale["left"]) + " " + label)
+        if sale["left"] <= LOW_STOCK_LEVEL:
+            text += "\nLow stock: only " + str(sale["left"]) + " " + label + " left."
+        return text
+
+
+def flow_credit(shop_phone, flow, raw):
+    step, d = flow["step"], flow["data"]
+
+    if step == 1:
+        name = title_name(clean_product(raw))
+        if not name or name.isdigit() or len(name) > 40:
+            return "Please type the customer name.\nExample: Mama Ada"
+        d["customer"] = name
+        flow["step"] = 2
+        return "What did they buy?\nExample: 2 Indomie"
+
+    if step == 2:
+        # remove any leading number, because the next step asks how many
+        product = clean_product(re.sub(r"^\s*\d+\s*", "", words_to_digits(raw)))
+        if not product or product.isdigit():
+            return "Please type the product name.\nExample: 2 Indomie"
+        d["product"] = product
+        flow["step"] = 3
+        return "How many did they buy?\nExample: 2"
+
+    if step == 3:
+        qty = parse_number(raw)
+        if qty is None or qty <= 0:
+            return "Please type a number more than 0.\nExample: 2"
+        d["qty"] = qty
+        flow["step"] = 4
+        return UNIT_PROMPT
+
+    if step == 4:
+        unit = parse_unit(raw)
+        if not unit:
+            return "Please type *Pack* or *Piece*."
+        d["unit"] = unit
+        flow["step"] = 5
+        return "How much do they owe in total?\nExample: 3000"
+
+    if step == 5:
+        total = parse_number(raw)
+        if total is None or total <= 0:
+            return "Please type the amount as a number.\nExample: 3000"
+        d["total"] = total
+        flow["step"] = 6
+        return ("How much did they pay now?\n"
+                "Type 0 if they have not paid.\nExample: 0")
+
+    if step == 6:
+        paid = parse_number(raw)
+        if paid is None or paid < 0:
+            return "Please type a number. Type 0 if they have not paid."
+        if paid > d["total"]:
+            return ("They cannot pay more than the total (" + money(d["total"]) + ").\n"
+                    "How much did they pay now? Type 0 if they have not paid.")
+        clear_flow(shop_phone)
+        owed = d["total"] - paid
+        sale = do_sale_unit(shop_phone, d["product"], d["qty"], d["unit"], d["total"],
+                            "credit" if owed > 0 else "cash", d["customer"])
+        if not sale.get("ok"):
+            return (sale.get("error") or "Could not save.") + "\n\nType 4 to try again."
+
+        total_now = 0
+        customer = d["customer"]
+        if owed > 0:
+            debt = add_debt(shop_phone, d["customer"], owed)
+            if not debt.get("ok"):
+                undo_sale(shop_phone, sale)
+                return "Could not save the debt, so the sale was cancelled. Please try again."
+            customer = debt["customer"]
+            total_now = debt["total_owing"]
+
+        label = unit_label(d["unit"])
+        text = ("Credit Saved! " + customer + " bought " + str(d["qty"]) + " " + label
+                + " of " + title_name(sale["product"]) + ", Owes " + money(owed))
+        if paid > 0:
+            text += "\nPaid now: " + money(paid)
+        if owed > 0:
+            text += "\n" + customer + " total owing: " + money(total_now)
+        text += "\nLeft in stock: " + str(sale["left"]) + " " + label
+        return text
+
+
+def flow_reports(shop_phone, flow, raw):
+    step = flow["step"]
+
+    if step == 1:
+        choice = command_key(raw)
+        if choice == "1":
+            clear_flow(shop_phone)
+            return build_daily_report(shop_phone)
+        if choice == "2":
+            clear_flow(shop_phone)
+            return build_weekly_report(shop_phone)
+        if choice == "3":
+            flow["step"] = 2
+            return "Which month do you want?\nExample: 02/2026"
+        if choice == "4":
+            flow["step"] = 3
+            return ("Type the date range you want.\n"
+                    "Example: 01/02/2026 to 03/04/2027\n"
+                    "(Format: DD/MM/YYYY to DD/MM/YYYY)")
+        return "Please type 1, 2, 3 or 4.\n\n" + REPORT_CHOOSE_TEXT
+
+    if step == 2:
+        m = re.match(r"^\s*(\d{1,2})\s*/\s*(\d{4})\s*$", raw)
+        if not m or not (1 <= int(m.group(1)) <= 12):
+            return "That month is not correct. Please type it like this: 02/2026"
+        month, year = int(m.group(1)), int(m.group(2))
+        if year < 2000 or year > 2100:
+            return "That year is not correct. Please type it like this: 02/2026"
+        start = datetime(year, month, 1).date()
+        end = datetime(year, month, calendar.monthrange(year, month)[1]).date()
+        clear_flow(shop_phone)
+        return build_range_report(shop_phone, start, end,
+                                  "MONTHLY REPORT (" + start.strftime("%B %Y") + ")")
+
+    if step == 3:
+        m = re.match(
+            r"^\s*(\d{1,2})/(\d{1,2})/(\d{4})\s*(?:to|-)\s*(\d{1,2})/(\d{1,2})/(\d{4})\s*$",
+            raw.lower())
+        start = parse_dmy(m.group(1), m.group(2), m.group(3)) if m else None
+        end = parse_dmy(m.group(4), m.group(5), m.group(6)) if m else None
+        if not start or not end:
+            return ("That date format is not correct.\n"
+                    "Please type it again like this: 01/02/2026 to 03/04/2027\n"
+                    "(Format: DD/MM/YYYY to DD/MM/YYYY)")
+        if end < start:
+            return ("The end date must be after the start date.\n"
+                    "Please type it again like this: 01/02/2026 to 03/04/2027")
+        clear_flow(shop_phone)
+        return build_range_report(shop_phone, start, end, "CUSTOM REPORT")
+
+
+FLOW_HANDLERS = {
+    "add_stock": flow_add_stock,
+    "record_sale": flow_record_sale,
+    "credit": flow_credit,
+    "reports": flow_reports,
+}
+
+FLOW_STARTERS = {
+    "1": ("add_stock", "What is the product name?\nExample: Spaghetti"),
+    "2": ("record_sale", "What did you sell?\nExample: Indomie"),
+    "4": ("credit", "Who bought on credit?\nExample: Mama Ada"),
+    "5": ("reports", REPORT_CHOOSE_TEXT),
+}
+
+
+def run_flow(shop_phone, flow, raw):
+    flow["ts"] = time.time()
+    return FLOW_HANDLERS[flow["flow"]](shop_phone, flow, raw)
+
+
+# =====================================================================
+# THE BRAIN
+# =====================================================================
 def process_message(shop_phone, text):
     """The brain. Takes one message, returns the reply text.
-    Order: shop setup, trial check, commands, parsers."""
+    Order: shop setup, rename, trial check, STEP FLOWS, menu numbers,
+    simple commands, then the OLD one-line parsers (last)."""
     raw = str(text or "").strip()
     if not raw:
         return ""
@@ -1748,33 +2278,16 @@ def process_message(shop_phone, text):
     shop = get_shop(shop_phone)
     add_shop_match = ADD_SHOP_RE.match(raw)
 
-    # --- NEW: 0 and 1 menu ---
-        # --- NEW: 0 and 1 menu - CORRECT FLOW ---
-    if key == "0":
-        if shop:
-            return MENU_TEXT
-        return ASK_SHOP_NAME_TEXT
-
-    if key == "1":
-        # If no shop, show greeting options? No - show full menu preview
-        # But if they have shop, show full menu
-        return MENU_TEXT
-
-    # If user says Hi / Menu
-    if key in MENU_WORDS:
-        if shop:
-            return MENU_TEXT  # Already has shop -> Full menu, NO 0 again
-        return GREETING_TEXT  # No shop yet -> Greeting with 0 and 1
-
-    # If user has NO shop yet, treat typed name as shop name
-    if not shop and not add_shop_match:
-        if key not in MENU_WORDS and key not in REPORT_WORDS and key not in WEEKLY_WORDS and key not in OWING_WORDS and key not in STOCK_WORDS and key not in TRIAL_WORDS and key not in PAY_WORDS:
-            if len(raw) >= 2 and not raw.isdigit():
-                add_shop_match = ADD_SHOP_RE.match(f"Add Shop {raw}")
-    # --- END NEW ---
-
     # ---------- Phone has no shop yet ----------
     if shop is None:
+        if key == "0":
+            PENDING_SHOP_NAME[shop_phone] = time.time()
+            return ASK_SHOP_NAME_TEXT
+        if key == "1":
+            return build_menu_text(shop_phone)          # fallback header
+        if key in MENU_WORDS:
+            return GREETING_TEXT
+
         if add_shop_match:
             name = clean_shop_name(add_shop_match.group(1))
             if not name:
@@ -1784,15 +2297,19 @@ def process_message(shop_phone, text):
 
         asked_at = PENDING_SHOP_NAME.get(shop_phone)
         if asked_at and (time.time() - asked_at) < PENDING_TTL_SECONDS:
-            if key in MENU_WORDS:
-                return MENU_TEXT
             name = clean_shop_name(raw)
             if not name:
                 return "What is your shop name?"
             return start_shop(shop_phone, name)
 
-        if key in MENU_WORDS:
-            return MENU_TEXT
+        # Typed text with no shop yet is treated as the shop name
+        if (key not in REPORT_WORDS and key not in WEEKLY_WORDS and key not in OWING_WORDS
+                and key not in STOCK_WORDS and key not in TRIAL_WORDS
+                and key not in PAY_WORDS and len(raw) >= 2 and not raw.isdigit()):
+            name = clean_shop_name(raw)
+            if name:
+                return start_shop(shop_phone, name)
+
         return WELCOME_NEW_TEXT
 
     # ---------- Shop exists: Add Shop again = rename ----------
@@ -1812,20 +2329,39 @@ def process_message(shop_phone, text):
 
     # ---------- Trial / payment check on EVERY message ----------
     if not shop_has_access(shop):
+        clear_flow(shop_phone)
         if key in PAY_WORDS:
             return handle_pay_command(shop_phone)
         if key in MENU_WORDS:
-            return MENU_TEXT
-        if key in TRIAL_WORDS:
+            return build_menu_text(shop_phone, shop)
+        if key in TRIAL_WORDS or key == "6":
             return trial_status_text(shop)
         return (
             "Your free trial ended. Pay " + naira(SUBSCRIPTION_PRICE_NAIRA)
             + " monthly to continue. Type Pay to get payment link."
         )
 
+    # ---------- STEP-BY-STEP FLOWS (before the old one-line commands) ----------
+    flow = get_flow(shop_phone)
+    if flow:
+        if key in CANCEL_WORDS or key in MENU_WORDS:
+            clear_flow(shop_phone)
+            return "Cancelled.\n\n" + build_menu_text(shop_phone, shop)
+        return run_flow(shop_phone, flow, raw)
+
+    # ---------- Menu numbers ----------
+    if key == "0":
+        return build_menu_text(shop_phone, shop)
+    if key in FLOW_STARTERS:
+        flow_name, first_prompt = FLOW_STARTERS[key]
+        start_flow(shop_phone, flow_name)
+        return first_prompt
+    if key == "6":
+        return trial_status_text(shop)
+
     # ---------- Simple commands ----------
     if key in MENU_WORDS:
-        return MENU_TEXT
+        return build_menu_text(shop_phone, shop)
     if key in PAY_WORDS:
         return handle_pay_command(shop_phone)
     if key in TRIAL_WORDS:
@@ -1839,7 +2375,7 @@ def process_message(shop_phone, text):
     if key in STOCK_WORDS:
         return build_stock_list(shop_phone)
 
-    # ---------- Parsers (order matters) ----------
+    # ---------- OLD one-line parsers (kept, now last) ----------
     stock = parse_add_stock(raw)
     if stock:
         stock["shop_phone"] = shop_phone
@@ -1859,8 +2395,7 @@ def process_message(shop_phone, text):
 
     return (
         "Sorry, I did not understand that.\n"
-        "Try: Sold 2 Indomie\n"
-        "Or type Menu to see all commands."
+        "Type Menu to see what you can do."
     )
 
 
