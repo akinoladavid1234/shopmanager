@@ -765,6 +765,7 @@ def verify_paystack_transaction(reference):
 # PART B: database actions, reports, step-by-step flows, and the
 # process_message() brain  (FULLY UPDATED)
 # Paste this to REPLACE the whole old Part B (between Part A and Part C).
+# Includes: trial-first access check (paid days start AFTER the trial).
 # Run this SQL in Supabase FIRST:
 #   alter table products add column if not exists unit text not null default 'piece';
 #   alter table sales    add column if not exists unit text not null default 'piece';
@@ -826,7 +827,7 @@ def get_shop(shop_phone):
 
 
 def create_shop(shop_phone, shop_name):
-    """Create a new shop with a FREE trial."""
+    """Create a new shop with a FREE trial (TRIAL_DAYS, set in Part A)."""
     now = now_utc()
     row = {
         "shop_name": shop_name,
@@ -839,15 +840,16 @@ def create_shop(shop_phone, shop_name):
 
 
 def get_access_status(shop):
-    """Return 'paid', 'trial' or 'expired'.
-    BLOCK only when now > trial_end AND not paid AND now > expiry."""
+    """Return 'trial', 'paid' or 'expired'.
+    The trial is checked FIRST, so a prepaid subscription does not
+    replace it. The paid plan shows as 'paid' only after trial_end."""
     now = now_utc()
     trial_end = parse_ts(shop.get("trial_end"))
     expiry = parse_ts(shop.get("subscription_expiry"))
-    if expiry and expiry > now:
-        return "paid"
     if trial_end and now <= trial_end:
         return "trial"
+    if expiry and expiry > now:
+        return "paid"
     return "expired"
 
 
@@ -865,22 +867,33 @@ def fmt_date(dt):
 def trial_status_text(shop):
     status = get_access_status(shop)
     now = now_utc()
+    trial_end = parse_ts(shop.get("trial_end"))
+    expiry = parse_ts(shop.get("subscription_expiry"))
+
     if status == "paid":
-        expiry = parse_ts(shop.get("subscription_expiry"))
         left = max(0, -(-int((expiry - now).total_seconds()) // 86400))
         return (
             "[OK] Your ShopManager is ACTIVE. Paid plan ends on "
             + fmt_date(expiry) + " (" + str(left) + " days left)."
         )
     if status == "trial":
-        trial_end = parse_ts(shop.get("trial_end"))
         left = max(0, -(-int((trial_end - now).total_seconds()) // 86400))
-        return (
+        text = (
             "[OK] You are on the FREE trial. " + str(left)
-            + " days left (ends " + fmt_date(trial_end) + ").\n"
-            "Type Pay to subscribe for " + naira(SUBSCRIPTION_PRICE_NAIRA)
-            + " monthly."
+            + " days left (ends " + fmt_date(trial_end) + ")."
         )
+        if expiry and expiry > trial_end:
+            text += (
+                "\nYour paid plan is already booked. It starts after the trial "
+                "and runs until " + fmt_date(expiry) + "."
+            )
+        else:
+            text += (
+                "\nYou can pay now for " + naira(SUBSCRIPTION_PRICE_NAIRA)
+                + " monthly. Your free days will NOT be lost. The paid plan "
+                "starts after your trial ends.\nType Pay to get the payment link."
+            )
+        return text
     return (
         "Your free trial ended. Pay " + naira(SUBSCRIPTION_PRICE_NAIRA)
         + " monthly to continue. Type Pay to get payment link."
@@ -1356,12 +1369,20 @@ def money(amount):
 
 
 def unit_label(unit):
-    return "Pack" if unit == "pack" else "Piece"
+    if unit == "pack":
+        return "Pack"
+    if unit == "service":
+        return "Service"
+    return "Piece"
 
 
 def row_unit(row):
     u = str(row.get("unit") or "piece").lower()
-    return "pack" if u == "pack" else "piece"
+    if u == "pack":
+        return "pack"
+    if u == "service":
+        return "service"
+    return "piece"
 
 
 def parse_number(raw):
@@ -1829,9 +1850,12 @@ MENU_BODY = (
     " *6* ┆ 💳 *SUBSCRIPTION*\n"
     "       Check your trial days left\n"
     "\n"
+    " *7* ┆ 🛠️ *SERVICE PROVIDER*\n"
+    "       Record a service (no stock needed)\n"
+    "\n"
     "━━━━━━━━━━━━━━━━━━━━\n"
     "🎤 *Voice Note:* Just talk, I will understand.\n"
-    "👉 Reply *1, 2, 4, 5 or 6*."
+    "👉 Reply *1, 2, 4, 5, 6 or 7*."
 )
 
 # --- 4. SHOP CREATED MESSAGE (menu is sent right after it) ---
@@ -2193,6 +2217,41 @@ def flow_credit(shop_phone, flow, raw):
         return text
 
 
+def flow_service(shop_phone, flow, raw):
+    """7 - Service Provider. No stock needed. Saved in the sales table."""
+    step, d = flow["step"], flow["data"]
+
+    if step == 1:
+        name = clean_product(raw)
+        if not name or name.isdigit():
+            return "Please type the service name.\nExample: Haircut"
+        d["service"] = name
+        flow["step"] = 2
+        return "How much did you charge?\nExample: 2000"
+
+    if step == 2:
+        amount = parse_number(raw)
+        if amount is None or amount <= 0:
+            return "Please type the amount as a number.\nExample: 2000"
+        clear_flow(shop_phone)
+        try:
+            q_insert("sales", shop_phone, {
+                "product_name": d["service"],
+                "quantity": 1,
+                "unit": "service",
+                "total_amount": amount,
+                "profit": amount,          # no stock cost for a service
+                "sale_type": "cash",
+                "customer_name": None,
+                "sale_date": today_lagos_str(),
+            }).execute()
+        except Exception as exc:
+            logger.error("flow_service insert failed: %s", exc)
+            return "Could not save the service. Please type 7 to try again."
+        return ("Service Recorded! " + title_name(d["service"]) + " = " + money(amount)
+                + "\n\nType 7 to record another service or Menu to go back.")
+
+
 def flow_reports(shop_phone, flow, raw):
     step = flow["step"]
 
@@ -2249,6 +2308,7 @@ FLOW_HANDLERS = {
     "record_sale": flow_record_sale,
     "credit": flow_credit,
     "reports": flow_reports,
+    "service": flow_service,
 }
 
 FLOW_STARTERS = {
@@ -2256,6 +2316,7 @@ FLOW_STARTERS = {
     "2": ("record_sale", "What did you sell?\nExample: Indomie"),
     "4": ("credit", "Who bought on credit?\nExample: Mama Ada"),
     "5": ("reports", REPORT_CHOOSE_TEXT),
+    "7": ("service", "What is the service name?\nExample: Haircut"),
 }
 
 
