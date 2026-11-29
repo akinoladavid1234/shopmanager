@@ -1829,7 +1829,7 @@ MENU_BODY = (
     "       Check your trial days left\n"
     "\n"
     "━━━━━━━━━━━━━━━━━━━━\n"
-    "🎤 *Voice Note:* Just talk, I will understand.\n"
+    "🎤 *Voice Note:* Just talk, I will understand. also for users support just type it down or use voice note and pin the voice note for fast response\n"
     "👉 Reply *1, 2, 4, 5 or 6*."
 )
 
